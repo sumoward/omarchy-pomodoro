@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "sumoward.pomodoro",
+  "name": "Pomodoro",
+  "version": "1.0.0",
+  "author": "sumoward",
+  "description": "Focus and break countdown with desktop notifications.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "Pomodoro.qml" },
+  "barWidget": {
+    "displayName": "Pomodoro",
+    "category": "Time",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
