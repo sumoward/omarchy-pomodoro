@@ -2,6 +2,13 @@
 
 A focus and break countdown for the Omarchy top bar. Works with both the Waybar desktop (Omarchy 3.x) and the native Quickshell plugin API (Quattro). The timer keeps running when the bar is hidden or restarted.
 
+## Dependencies
+
+- **Desktop:** Omarchy Quattro with the native plugin manager, or Omarchy 3.x with Waybar.
+- **Timer:** Bash, a running systemd user session (`systemd-run` and `systemctl`), Linux utilities including `flock`, and `notify-send` (or Quattro's `omarchy-notification-send`) for desktop notifications.
+- **Full installation and removal:** Git to get the checkout and Python 3 to edit desktop configuration. The marketplace's widget-only install does not require Python.
+- **Optional sound:** `canberra-gtk-play`.
+
 ## Install
 
 From a terminal in your Omarchy desktop session:
@@ -50,7 +57,12 @@ Use whole numbers from 1 to 1440. Changes to durations apply to the next timer y
 
 - **Waybar:** Pull updates in the checkout and run `./install.sh` again. Run it again if an Omarchy Waybar refresh replaces your module. Quattro retires Waybar configuration, so run the installer again after upgrading to Quattro.
 - **Quattro:** Pull updates in the checkout (if you used the installer), then run `omarchy plugin update sumoward.pomodoro`. Rerun the installer to update the standalone CLI. If you used the direct plugin command, only the plugin update is needed.
-- **Uninstall:** Run `./uninstall.sh` from the checkout. It removes the widget, CLI and marked config entries, cancels the running timer, and keeps your timer settings. If you installed only the native widget and don't have a checkout, reset it with a right click first, then run `omarchy plugin remove sumoward.pomodoro`.
+- **Full uninstall:** Run `./uninstall.sh` from the checkout. It removes the widget, CLI and marked config entries, cancels the running timer, and keeps your timer settings.
+- **Marketplace or widget-only uninstall:** Right-click the widget to reset and cancel any running timer, then run:
+
+  ```sh
+  omarchy plugin remove sumoward.pomodoro
+  ```
 
 ### Custom Waybar layouts
 
