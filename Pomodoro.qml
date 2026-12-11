@@ -29,7 +29,7 @@ BarWidget {
   Component.onCompleted: refresh()
 
   FileView {
-    path: root.statePath
+    path: root.state === null ? "" : root.statePath
     watchChanges: true
     printErrors: false
     onFileChanged: reload()

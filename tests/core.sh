@@ -28,6 +28,7 @@ assert_log() { grep -F -- "$1" "$POMODORO_TEST_LOG" >/dev/null; }
 count() { awk -v entry="$1" '$1 == entry { count++ } END { print count+0 }' "$POMODORO_TEST_LOG"; }
 
 expect 100 '.text == "Focus 25:00" and .class == ["work", "ready"] and .percentage == 0'
+[[ -f $XDG_STATE_HOME/omarchy-pomodoro/state ]]
 [[ $(timer 100 status) == 'Focus 25:00 (Ready)' ]]
 if POMODORO_FAIL_SCHEDULE=1 timer 100 start 2>"$scratch/error"; then
   echo 'expected scheduling failure' >&2
