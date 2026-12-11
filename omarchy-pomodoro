@@ -1,0 +1,211 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+fail() { printf 'omarchy-pomodoro: %s\n' "$*" >&2; exit 1; }
+usage() {
+  printf '%s\n' 'Usage: omarchy-pomodoro {start|pause|resume|toggle|skip|reset|status [--json]}'
+}
+
+command=${1:-status}
+case $command in
+  -h|--help) usage; exit 0 ;;
+  start|pause|resume|toggle|skip|reset) (( $# == 1 )) || fail 'unexpected arguments' ;;
+  status) [[ $# -le 1 || ( $# == 2 && $2 == --json ) ]] || fail 'expected status [--json]' ;;
+  expire) [[ $# == 2 ]] || fail 'missing timer token' ;;
+  discard) (( $# == 1 )) || fail 'unexpected arguments' ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+config=${XDG_CONFIG_HOME:-$HOME/.config}/omarchy-pomodoro/config
+state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-pomodoro
+state_file=$state_dir/state
+
+work_minutes=25 short_minutes=5 long_minutes=15 sessions_per_long_break=4 sound=off
+if [[ $command != discard && -f $config ]]; then
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
+    if [[ $line =~ ^(work_minutes|short_minutes|long_minutes|sessions_per_long_break)=([1-9][0-9]{0,3})$ ]]; then
+      key=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
+      (( value <= 1440 )) || fail "configuration value too large: $key"
+      printf -v "$key" '%s' "$value"
+    elif [[ $line =~ ^sound=(on|off)$ ]]; then
+      sound=${BASH_REMATCH[1]}
+    else
+      fail "invalid configuration line in $config: $line"
+    fi
+  done < "$config"
+fi
+
+validate_state() {
+  [[ $phase =~ ^(work|short|long)$ && $mode =~ ^(ready|running|paused)$ &&
+    $deadline =~ ^[0-9]{1,12}$ && $left =~ ^[0-9]{1,6}$ && $total =~ ^[0-9]{1,6}$ &&
+    $completed =~ ^[0-9]{1,9}$ && $token =~ ^(-|[a-f0-9-]{36})$ ]] || fail "invalid state in $state_file"
+}
+
+duration() {
+  case $phase in
+    work) seconds=$((work_minutes * 60)); label=Focus ;;
+    short) seconds=$((short_minutes * 60)); label='Short break' ;;
+    long) seconds=$((long_minutes * 60)); label='Long break' ;;
+  esac
+}
+
+save() {
+  local tmp
+  tmp=$(mktemp "$state_file.XXXXXXXX")
+  if ! { printf '%s %s %s %s %s %s %s\n' "$phase" "$mode" "$deadline" "$left" "$total" "$completed" "$token" > "$tmp" && mv -f -- "$tmp" "$state_file"; }; then
+    rm -f -- "$tmp"
+    fail 'cannot save timer state'
+  fi
+  changed=true
+}
+
+schedule() {
+  local interval=$1 program
+  program=$(realpath -- "${BASH_SOURCE[0]}")
+  IFS= read -r token < /proc/sys/kernel/random/uuid
+  mode=running left=0 deadline=$((now + interval))
+  systemd-run --user --quiet --collect --unit="omarchy-pomodoro-$token" \
+    --on-calendar="@$deadline" --timer-property=AccuracySec=1s \
+    --timer-property=RemainAfterElapse=no \
+    --setenv="XDG_STATE_HOME=${state_dir%/omarchy-pomodoro}" \
+    --setenv="XDG_CONFIG_HOME=${config%/omarchy-pomodoro/config}" \
+    -- "$program" expire "$token" || fail 'could not schedule the timer (is the systemd user session running?)'
+  save
+}
+
+stop_timer() {
+  if [[ $1 != - ]]; then
+    systemctl --user stop "omarchy-pomodoro-$1.timer" 2>/dev/null || true
+  fi
+}
+
+ready() {
+  mode=ready deadline=0 left=0 total=0 token=-
+}
+
+advance() {
+  if [[ $phase == work ]]; then
+    phase=short
+    if [[ $1 == complete ]]; then
+      (( completed += 1 ))
+      if (( completed % sessions_per_long_break == 0 )); then phase=long; fi
+    fi
+  else
+    phase=work
+  fi
+  ready
+  save
+}
+
+complete_timer() {
+  duration
+  notice="$label complete"
+  advance complete
+  duration
+  notice_body="Next up: $label. Start when you're ready."
+}
+
+refresh_waybar() {
+  if [[ -f $state_dir/waybar-signal ]]; then
+    pkill -RTMIN+11 -u "$UID" -x waybar 2>/dev/null || true
+  fi
+}
+
+mkdir -p -- "$state_dir"
+exec 9>"$state_dir/lock"
+flock -x 9
+now=${OMARCHY_POMODORO_NOW:-$(date +%s)}
+[[ $now =~ ^[1-9][0-9]{0,11}$ ]] || fail 'invalid clock value'
+phase=work mode=ready deadline=0 left=0 total=0 completed=0 token=- changed=false notice='' notice_body='' cancelled=-
+if [[ -f $state_file ]]; then
+  read -r phase mode deadline left total completed token < "$state_file" || fail "cannot read $state_file"
+  validate_state
+elif [[ $command == expire ]]; then
+  exit 0
+else
+  save
+fi
+
+if [[ $command == expire ]]; then
+  [[ $mode == running && $token == "$2" ]] && (( now >= deadline )) || exit 0
+  complete_timer
+elif [[ $command != discard && $command != reset && $mode == running ]] && (( now >= deadline )); then
+  cancelled=$token
+  complete_timer
+fi
+
+case $command in
+  toggle)
+    case $mode in
+      ready) command=start ;;
+      running) command=pause ;;
+      paused) command=resume ;;
+    esac
+    ;;
+esac
+
+case $command in
+  start)
+    if [[ $mode == ready ]]; then
+      duration
+      total=$seconds
+      schedule "$total"
+    fi
+    ;;
+  pause)
+    if [[ $mode == running ]]; then
+      cancelled=$token
+      mode=paused left=$((deadline - now)) deadline=0 token=-
+      save
+    fi
+    ;;
+  resume)
+    if [[ $mode == paused ]]; then schedule "$left"; fi
+    ;;
+  skip)
+    if [[ $token != - ]]; then cancelled=$token; fi
+    advance skip
+    ;;
+  reset|discard)
+    if [[ $token != - ]]; then cancelled=$token; fi
+    phase=work completed=0
+    ready
+    save
+    ;;
+  status)
+    duration
+    case $mode in
+      ready) left=$seconds total=$seconds ;;
+      running) left=$((deadline - now)) ;;
+    esac
+    if (( left > total )); then left=$total; fi
+    printf -v clock '%02d:%02d' "$((left / 60))" "$((left % 60))"
+    case $mode in
+      ready) hint='Ready' ;;
+      running) hint='Running' ;;
+      paused) hint='Paused' ;;
+    esac
+    if [[ ${2:-} == --json ]]; then
+      printf '{"text":"%s %s","tooltip":"%s · %s\\nToggle / reset / skip: left / right / middle click","class":["%s","%s"],"percentage":%d,"phase":"%s","mode":"%s","label":"%s","deadline":%d,"remaining":%d,"duration":%d,"completed":%d}\n' \
+        "$label" "$clock" "$label" "$hint" "$phase" "$mode" "$(((total - left) * 100 / total))" "$phase" "$mode" "$label" "$deadline" "$left" "$total" "$completed"
+    else
+      printf '%s %s (%s)\n' "$label" "$clock" "$hint"
+    fi
+    ;;
+esac
+
+exec 9>&-
+stop_timer "$cancelled"
+if [[ $changed == true && $command != status ]]; then refresh_waybar; fi
+if [[ -n $notice ]]; then
+  if command -v notify-send >/dev/null; then
+    notify-send --app-name=Pomodoro --urgency=normal "$notice" "$notice_body" || true
+  elif command -v omarchy-plugin-add >/dev/null && command -v omarchy-notification-send >/dev/null; then
+    omarchy-notification-send --app-name Pomodoro -u normal "$notice" "$notice_body" || true
+  fi
+  if [[ $sound == on ]] && command -v canberra-gtk-play >/dev/null; then
+    canberra-gtk-play -i complete || true
+  fi
+fi
