@@ -1,6 +1,12 @@
 # Pomodoro for Omarchy
 
+[![Check](https://github.com/sumoward/omarchy-pomodoro/actions/workflows/check.yml/badge.svg)](https://github.com/sumoward/omarchy-pomodoro/actions/workflows/check.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-1f7a4c.svg)](LICENSE)
+[![Omarchy](https://img.shields.io/badge/Omarchy-3.x%20Waybar%20%7C%20Quattro-2b6777.svg)](https://omarchy.org)
+
 A focus and break countdown for the Omarchy top bar. Works with both the Waybar desktop (Omarchy 3.x) and the native Quickshell plugin API (Quattro). The timer keeps running when the bar is hidden or restarted.
+
+![Pomodoro for Omarchy top bar pill and phase overview](docs/images/pomodoro-preview.svg)
 
 ## Dependencies
 
@@ -84,3 +90,7 @@ Run `omarchy restart waybar`. Manual entries should be removed manually before u
 ## Development
 
 Run `make check` (ShellCheck, jq, Python 3, Bash tests, and optional Qt 6 QML syntax checking via `qmlformat`). To test real upstream config templates as well, set `OMARCHY_REFERENCE` to an Omarchy git checkout with `origin/master` and `origin/dev` fetched.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
