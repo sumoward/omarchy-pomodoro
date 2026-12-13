@@ -11,7 +11,8 @@ export PATH="$scratch:$PATH"
 mkdir -p "$XDG_CONFIG_HOME"/{waybar,hypr}
 
 printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$*" >> "$POMODORO_TEST_LOG"' > "$scratch/omarchy"
-printf '%s\n' '#!/bin/bash' 'printf "%s\n" "restart Waybar" >> "$POMODORO_TEST_LOG"' > "$scratch/omarchy-restart-waybar"
+printf '%s\n' '#!/bin/bash' 'printf "%s\n" "restart Waybar" >> "$POMODORO_TEST_LOG"' \
+  'exit "${POMODORO_TEST_RESTART_EXIT:-0}"' > "$scratch/omarchy-restart-waybar"
 printf '%s\n' '#!/bin/bash' 'printf "%s\n" "reload Hyprland" >> "$POMODORO_TEST_LOG"' > "$scratch/hyprctl"
 chmod +x "$scratch"/{omarchy,omarchy-restart-waybar,hyprctl}
 
@@ -51,6 +52,63 @@ printf '%s\n' '@import "../omarchy/current/theme/waybar.css";' > "$XDG_CONFIG_HO
 printf '%s\n' 'bindd = SUPER, RETURN, Terminal, exec, xdg-terminal-exec' > "$XDG_CONFIG_HOME/hypr/bindings.conf"
 check bindings.conf
 printf 'PASS: Waybar install, idempotence and removal preserve JSONC and user styles\n'
+
+printf '%s\n' '#!/bin/bash' 'exit 1' > "$scratch/install"
+chmod +x "$scratch/install"
+if "$root/install.sh" waybar >/dev/null; then
+  echo 'Expected CLI installation to fail' >&2
+  exit 1
+fi
+rm "$scratch/install"
+cmp "$XDG_CONFIG_HOME/waybar/config.jsonc" "$scratch/original-config"
+cmp "$XDG_CONFIG_HOME/waybar/style.css" "$scratch/original-style"
+cmp "$XDG_CONFIG_HOME/hypr/bindings.conf" "$scratch/original-bindings"
+[[ ! -e $HOME/.local/bin/omarchy-pomodoro ]]
+printf 'PASS: failed CLI installation leaves Waybar and Hyprland config untouched\n'
+
+if POMODORO_TEST_RESTART_EXIT=42 "$root/install.sh" waybar >"$scratch/restart-error" 2>&1; then
+  echo 'Expected Waybar restart to fail' >&2
+  exit 1
+fi
+grep -F 'returned non-zero exit status 42' "$scratch/restart-error" >/dev/null
+cmp "$XDG_CONFIG_HOME/waybar/config.jsonc" "$scratch/original-config"
+cmp "$XDG_CONFIG_HOME/waybar/style.css" "$scratch/original-style"
+cmp "$XDG_CONFIG_HOME/hypr/bindings.conf" "$scratch/original-bindings"
+[[ -x $HOME/.local/bin/omarchy-pomodoro ]]
+printf 'PASS: failed Waybar restart restores the config and leaves the CLI available\n'
+
+python3 - "$root/integration.py" "$XDG_CONFIG_HOME" "$HOME/.local/bin/omarchy-pomodoro" <<'PY'
+import os
+from pathlib import Path
+import runpy
+import sys
+from unittest.mock import patch
+
+script, config, executable = sys.argv[1:]
+style = Path(config) / "waybar/style.css"
+user_edit = style.read_bytes() + b"/* Concurrent user edit */\n"
+config_file = style.with_name("config.jsonc")
+original_config = config_file.read_bytes()
+replace = os.replace
+
+def edit_style_after_first_write(source, target):
+    replace(source, target)
+    if target == config_file and b"custom/pomodoro" in target.read_bytes():
+        style.write_bytes(user_edit)
+
+with patch("os.replace", side_effect=edit_style_after_first_write):
+    sys.argv = [script, "install", "waybar", config, executable]
+    try:
+        runpy.run_path(script)["main"]()
+    except ValueError as error:
+        assert f"{style} changed during Pomodoro setup" in str(error), error
+    else:
+        raise AssertionError("Expected installation to abort on concurrent edit")
+
+assert style.read_bytes() == user_edit
+assert config_file.read_bytes() == original_config
+PY
+printf 'PASS: concurrent styling edit is preserved and earlier config writes roll back\n'
 
 if [[ -v OMARCHY_REFERENCE ]]; then
   for branch in origin/master origin/dev; do

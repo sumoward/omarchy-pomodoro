@@ -29,6 +29,15 @@ if [[ ( -e $program || -L $program ) && ! -L $bin ]]; then
   printf 'Refusing to overwrite %s\n' "$program" >&2
   exit 1
 fi
+
+mkdir -p -- "${bin%/*}" "${program%/*}" "$state"
+staged_program=$(mktemp -- "${program%/*}/.omarchy-pomodoro.XXXXXX")
+trap 'rm -f -- "$staged_program"' EXIT
+install -m 0755 -- "$root/omarchy-pomodoro" "$staged_program"
+mv -fT -- "$staged_program" "$program"
+trap - EXIT
+if [[ ! -L $bin ]]; then ln -s -- "$program" "$bin"; fi
+
 if [[ $mode == native ]]; then
   if [[ -e $HOME/.config/omarchy/plugins/$plugin ]]; then
     omarchy plugin enable "$plugin"
@@ -36,18 +45,16 @@ if [[ $mode == native ]]; then
     omarchy plugin add "$root" --enable --yes
   fi
 fi
-if [[ $mode != cli ]]; then
-  python3 "$root/integration.py" install "$mode" "$config" "$bin"
-fi
 
-mkdir -p -- "${bin%/*}" "${program%/*}" "$state"
-install -m 0755 -- "$root/omarchy-pomodoro" "$program"
-if [[ ! -L $bin ]]; then ln -s -- "$program" "$bin"; fi
+after=()
 if [[ $mode == waybar ]]; then
   touch -- "$state/waybar-signal"
   if command -v omarchy-restart-waybar >/dev/null; then
-    omarchy-restart-waybar
+    after=(omarchy-restart-waybar)
   fi
+fi
+if [[ $mode != cli ]]; then
+  python3 "$root/integration.py" install "$mode" "$config" "$bin" "${after[@]}"
 fi
 if [[ $mode != cli ]] && command -v hyprctl >/dev/null; then
   hyprctl reload >/dev/null || printf 'Reload Hyprland to activate Pomodoro shortcuts.\n' >&2
