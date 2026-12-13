@@ -25,5 +25,6 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           gh release create "${RELEASE_TAG}" \
+            --verify-tag \
             --title "Pomodoro for Omarchy ${RELEASE_TAG}" \
             --generate-notes
