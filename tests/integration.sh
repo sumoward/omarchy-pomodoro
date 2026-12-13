@@ -27,6 +27,7 @@ check() {
   grep -F 'custom/pomodoro' "$waybar" >/dev/null
   grep -F '#custom-pomodoro' "$style" >/dev/null
   grep -F 'Toggle Pomodoro' "$bindings" >/dev/null
+  [[ -f $XDG_STATE_HOME/omarchy-pomodoro/waybar-signal ]]
   cp "$waybar" "$scratch/installed-config"
   cp "$style" "$scratch/installed-style"
   cp "$bindings" "$scratch/installed-bindings"
@@ -65,6 +66,20 @@ cmp "$XDG_CONFIG_HOME/waybar/style.css" "$scratch/original-style"
 cmp "$XDG_CONFIG_HOME/hypr/bindings.conf" "$scratch/original-bindings"
 [[ ! -e $HOME/.local/bin/omarchy-pomodoro ]]
 printf 'PASS: failed CLI installation leaves Waybar and Hyprland config untouched\n'
+
+printf '%s\n' '[{"modules-right": []}]' > "$XDG_CONFIG_HOME/waybar/config.jsonc"
+if "$root/install.sh" waybar >"$scratch/layout-error" 2>&1; then
+  echo 'Expected custom Waybar layout to be rejected' >&2
+  exit 1
+fi
+grep -F 'expected one Waybar config with a modules-right array' "$scratch/layout-error" >/dev/null
+[[ -x $HOME/.local/bin/omarchy-pomodoro ]]
+[[ ! -e $XDG_STATE_HOME/omarchy-pomodoro/waybar-signal ]]
+grep -Fxc 'restart Waybar' "$POMODORO_TEST_LOG" > "$scratch/restarts-before-uninstall"
+"$root/uninstall.sh" >/dev/null
+grep -Fxc 'restart Waybar' "$POMODORO_TEST_LOG" | cmp - "$scratch/restarts-before-uninstall"
+cp "$scratch/original-config" "$XDG_CONFIG_HOME/waybar/config.jsonc"
+printf 'PASS: rejected Waybar layout leaves a CLI-only install without a Waybar signal or restart\n'
 
 if POMODORO_TEST_RESTART_EXIT=42 "$root/install.sh" waybar >"$scratch/restart-error" 2>&1; then
   echo 'Expected Waybar restart to fail' >&2

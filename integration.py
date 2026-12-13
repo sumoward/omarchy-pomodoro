@@ -181,7 +181,7 @@ def config_edits(installing, mode, config, executable):
         yield path, target, existing, updated
 
 
-def apply_edits(edits, after):
+def apply_edits(edits, signal, after):
     applied = []
     try:
         for path, target, original, updated in edits:
@@ -190,6 +190,8 @@ def apply_edits(edits, after):
                 applied.append((path, target, original, updated))
         if after:
             subprocess.run(after, check=True)
+        if signal:
+            Path(signal).touch()
     except (ValueError, OSError, subprocess.CalledProcessError, KeyboardInterrupt):
         for path, target, original, updated in reversed(applied):
             try:
@@ -200,9 +202,10 @@ def apply_edits(edits, after):
 
 
 def main():
-    action, mode, config, executable, *after = sys.argv[1:]
+    action, mode, config, executable, *waybar_setup = sys.argv[1:]
     edits = list(config_edits(action == "install", mode, Path(config), Path(executable)))
-    apply_edits(edits, after)
+    signal, *after = waybar_setup or [None]
+    apply_edits(edits, signal, after)
 
 
 if __name__ == "__main__":

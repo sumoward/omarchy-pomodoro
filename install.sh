@@ -46,15 +46,15 @@ if [[ $mode == native ]]; then
   fi
 fi
 
-after=()
+waybar_setup=()
 if [[ $mode == waybar ]]; then
-  touch -- "$state/waybar-signal"
+  waybar_setup=("$state/waybar-signal")
   if command -v omarchy-restart-waybar >/dev/null; then
-    after=(omarchy-restart-waybar)
+    waybar_setup+=(omarchy-restart-waybar)
   fi
 fi
 if [[ $mode != cli ]]; then
-  python3 "$root/integration.py" install "$mode" "$config" "$bin" "${after[@]}"
+  python3 "$root/integration.py" install "$mode" "$config" "$bin" "${waybar_setup[@]}"
 fi
 if [[ $mode != cli ]] && command -v hyprctl >/dev/null; then
   hyprctl reload >/dev/null || printf 'Reload Hyprland to activate Pomodoro shortcuts.\n' >&2
