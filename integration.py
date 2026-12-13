@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shlex
 import stat
+import subprocess
 import tempfile
 import sys
 
@@ -73,23 +74,23 @@ def strip_block(text, kind, name):
     return re.sub(pattern, "", text, count=1)
 
 
-def read(path, optional=False):
+def snapshot(path, optional=False):
     if optional and not path.exists() and not path.is_symlink():
-        return None
-    return path.read_bytes().decode("utf-8")
+        return None, None
+    target = path.resolve(strict=True)
+    return target, target.read_bytes().decode("utf-8")
 
 
-def write(path, original, updated):
-    if updated == original:
-        return
-    path = path.resolve(strict=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+def write(path, target, original, updated):
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as stream:
         temp = Path(stream.name)
         try:
             stream.write(updated.encode("utf-8"))
             stream.close()
-            temp.chmod(stat.S_IMODE(path.stat().st_mode))
-            os.replace(temp, path)
+            temp.chmod(stat.S_IMODE(target.stat().st_mode))
+            if path.resolve(strict=True) != target or target.read_bytes() != original.encode("utf-8"):
+                fail(f"{path} changed during Pomodoro setup; retry with the latest config")
+            os.replace(temp, target)
         finally:
             temp.unlink(missing_ok=True)
 
@@ -143,10 +144,10 @@ def config_edits(installing, mode, config, executable):
     if installing and mode == "waybar" and (config / "waybar/config").exists():
         fail("found a Waybar config without the .jsonc suffix; see README for manual integration")
     if mode == "waybar" or not installing:
-        config_text = read(waybar_config, not installing)
+        target, config_text = snapshot(waybar_config, not installing)
         if config_text is not None:
-            yield waybar_config, config_text, waybar(config_text, command, installing)
-        style_text = read(style, not installing)
+            yield waybar_config, target, config_text, waybar(config_text, command, installing)
+        target, style_text = snapshot(style, not installing)
         if style_text is not None:
             updated = strip_block(style_text, "css", "style")
             if installing:
@@ -156,13 +157,13 @@ def config_edits(installing, mode, config, executable):
 }
 #custom-pomodoro.paused { opacity: 0.6; }
 #custom-pomodoro.short.running, #custom-pomodoro.long.running { font-style: italic; }""")
-            yield style, style_text, updated
+            yield style, target, style_text, updated
 
     lua = config / "hypr/bindings.lua"
     conf = config / "hypr/bindings.conf"
     selected = lua if mode == "native" or (config / "hypr/hyprland.lua").is_file() else conf
     for path in (conf, lua):
-        existing = read(path, not installing or path != selected)
+        target, existing = snapshot(path, not installing or path != selected)
         if existing is None:
             continue
         kind = path.suffix[1:]
@@ -177,18 +178,38 @@ def config_edits(installing, mode, config, executable):
                 body = (f"bindd = SUPER CTRL SHIFT, P, Toggle Pomodoro, exec, {command} toggle\n"
                         f"bindd = SUPER CTRL SHIFT ALT, P, Reset Pomodoro, exec, {command} reset")
             updated += marked(kind, "bindings", body)
-        yield path, existing, updated
+        yield path, target, existing, updated
+
+
+def apply_edits(edits, signal, after):
+    applied = []
+    try:
+        for path, target, original, updated in edits:
+            if original != updated:
+                write(path, target, original, updated)
+                applied.append((path, target, original, updated))
+        if after:
+            subprocess.run(after, check=True)
+        if signal:
+            Path(signal).touch()
+    except (ValueError, OSError, subprocess.CalledProcessError, KeyboardInterrupt):
+        for path, target, original, updated in reversed(applied):
+            try:
+                write(path, target, updated, original)
+            except (ValueError, OSError) as exc:
+                print(f"omarchy-pomodoro: could not roll back {path}: {exc}", file=sys.stderr)
+        raise
 
 
 def main():
-    action, mode, config, executable = sys.argv[1:]
+    action, mode, config, executable, *waybar_setup = sys.argv[1:]
     edits = list(config_edits(action == "install", mode, Path(config), Path(executable)))
-    for path, original, updated in edits:
-        write(path, original, updated)
+    signal, *after = waybar_setup or [None]
+    apply_edits(edits, signal, after)
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         sys.exit(f"omarchy-pomodoro: {exc}")
