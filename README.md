@@ -127,3 +127,10 @@ Run `make check` (ShellCheck, jq, Python 3, Bash tests, and optional Qt 6 QML sy
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Documentation
+
+- **[GitHub Wiki](https://github.com/sumoward/omarchy-pomodoro/wiki)** — Setup guide, architecture overview, usage FAQ, and AI lessons learned
+- **[Contributing](CONTRIBUTING.md)** — How to report issues and submit changes
+- **[Security Policy](SECURITY.md)** — How to report a vulnerability
+- **[Code of Conduct](CODE_OF_CONDUCT.md)** — Community standards for contributors
